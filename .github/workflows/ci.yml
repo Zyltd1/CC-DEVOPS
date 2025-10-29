@@ -1,0 +1,106 @@
+name: CI Pipeline
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+    types: [opened, synchronize, reopened]
+
+jobs:
+  ci:
+    name: Continuous Integration
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        node-version: [15.x]
+    
+    defaults:
+      run:
+        working-directory: ./codebase/rdicidr-0.1.0
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+      
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v3
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: ./codebase/rdicidr-0.1.0/package-lock.json
+      
+      - name: Install dependencies
+        id: install
+        run: |
+          echo "::group::Installing dependencies"
+          npm install
+          echo "::endgroup::"
+
+      - name: Run ESLint
+        id: lint
+        run: |
+          echo "::group::Running ESLint"
+          npm run lint
+          echo "::endgroup::"
+        continue-on-error: false
+
+      - name: Run Tests
+        id: test
+        run: |
+          echo "::group::Running Jest Tests"
+          CI=true npm run test -- --coverage --watchAll=false
+          echo "::endgroup::"
+        env:
+          CI: true
+
+      - name: Build Application
+        id: build
+        run: |
+          echo "::group::Building Application"
+          npm run build
+          echo "::endgroup::"
+      
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: build-artifacts
+          path: ./codebase/rdicidr-0.1.0/build
+          retention-days: 7
+      
+      - name: Upload Test Coverage
+        uses: actions/upload-artifact@v3
+        with:
+          name: coverage-report
+          path: ./codebase/rdicidr-0.1.0/coverage
+          retention-days: 7
+      
+      - name: Comment PR with Results
+        if: always()
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const jobStatus = '${{ job.status }}';
+            
+            let message = `## CI Pipeline Results\n\n`;
+            message += `**Status:** ${jobStatus === 'success' ? ' Success' : ' Failed'}\n\n`;
+            message += `### Pipeline Steps:\n`;
+            message += `-  Checkout code\n`;
+            message += `-  Setup Node.js\n`;
+            message += `- ${{ steps.install.outcome == 'success' && '' || '' }} Install dependencies\n`;
+            message += `- ${{ steps.lint.outcome == 'success' && '' || '' }} ESLint\n`;
+            message += `- ${{ steps.test.outcome == 'success' && '' || '' }} Jest Tests\n`;
+            message += `- ${{ steps.build.outcome == 'success' && '' || '' }} Build Application\n`;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
